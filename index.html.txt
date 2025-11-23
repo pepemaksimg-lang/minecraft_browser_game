@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>MiniCraft Mobile</title>
+<style>
+    body { margin:0; overflow:hidden; touch-action:none; background:black; }
+
+    /* Touch joystick */
+    #joystick {
+        position:absolute;
+        bottom:40px;
+        left:40px;
+        width:120px;
+        height:120px;
+        border-radius:50%;
+        background:rgba(255,255,255,0.1);
+    }
+    #stick {
+        position:absolute;
+        width:60px;
+        height:60px;
+        border-radius:50%;
+        background:rgba(255,255,255,0.4);
+        left:30px;
+        top:30px;
+    }
+
+    /* Buttons */
+    #touchPlace, #touchBreak {
+        position:absolute;
+        width:80px;
+        height:80px;
+        border-radius:20px;
+    }
+    #touchPlace {
+        bottom:40px;
+        right:40px;
+        background:rgba(0,255,0,0.4);
+    }
+    #touchBreak {
+        bottom:150px;
+        right:40px;
+        background:rgba(255,0,0,0.4);
+    }
+</style>
+</head>
+<body>
+
+<!-- Touch controls -->
+<div id="joystick"><div id="stick"></div></div>
+<div id="touchPlace"></div>
+<div id="touchBreak"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r155/three.min.js"></script>
+
+<script>
+// =======================================================
+// BASIC WORLD SETUP
+// =======================================================
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87ceeb);
+
+const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 500);
+camera.position.set(0, 4, 0);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+
+// Light
+const sun = new THREE.DirectionalLight(0xffffff, 1.1);
+sun.position.set(5, 15, 10);
+scene.add(sun);
+
+// =======================================================
+// PLAYER SETTINGS
+// =======================================================
+let yaw = 0;
+let pitch = 0;
+let cameraHeight = 1.6;
+
+let velocity = new THREE.Vector3();
+let direction = new THREE.Vector3();
+
+let onGround = true;
+
+// =======================================================
+// WORLD — BLOCKS STORED IN MAP
+// =======================================================
+const blockSize = 1;
+const world = new Map();  // key = "x,y,z"
+
+// Basic block create
+function addBlock(x, y, z, color = 0x55cc55) {
+    const geo = new THREE.BoxGeometry(blockSize, blockSize, blockSize);
+    const mat = new THREE.MeshStandardMaterial({ color });
+    const cube = new THREE.Mesh(geo, mat);
+    cube.position.set(x, y, z);
+    cube.castShadow = cube.receiveShadow = true;
+    scene.add(cube);
+
+    world.set(`${x},${y},${z}`, cube);
+}
+
+function removeBlock(x, y, z) {
+    const key = `${x},${y},${z}`;
+    if (world.has(key)) {
+        scene.remove(world.get(key));
+        world.delete(key);
+    }
+}
+
+// =======================================================
+// SIMPLE NOISE TERRAIN
+// =======================================================
+function noise(x, z) {
+    return (Math.sin(x * 0.25 + z * 0.15) + Math.sin(z * 0.35)) * 0.5;
+}
+
+function generateTerrain() {
+    for (let x = -20; x < 20; x++) {
+        for (let z = -20; z < 20; z++) {
+            const h = Math.floor(noise(x, z) * 3 + 4);
+            for (let y = 0; y < h; y++) {
+                addBlock(x, y, z, y === h - 1 ? 0x55cc55 : 0x8a5a44);
+            }
+        }
+    }
+}
+generateTerrain();
+
+// =======================================================
+// RAYCAST — HIT BLOCK
+// =======================================================
+const raycaster = new THREE.Raycaster();
+function hitBlock() {
+    raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+    const objects = [...world.values()];
+    const hits = raycaster.intersectObjects(objects);
+
+    if (hits.length > 0) {
+        const h = hits[0].object.position;
+        return { x: h.x, y: h.y, z: h.z, object: hits[0].object };
+    }
+    return null;
+}
+
+// =======================================================
+// CAMERA LOOK (SWIPE)
+// =======================================================
+let dragging = false;
+let lastX = 0, lastY = 0;
+
+window.addEventListener("touchstart", e => {
+    if (e.target.id !== "stick") {
+        dragging = true;
+        lastX = e.touches[0].clientX;
+        lastY = e.touches[0].clientY;
+    }
+});
+window.addEventListener("touchend", () => dragging = false);
+
+window.addEventListener("touchmove", e => {
+    if (!dragging) return;
+
+    const dx = e.touches[0].clientX - lastX;
+    const dy = e.touches[0].clientY - lastY;
+
+    yaw -= dx * 0.004;
+    pitch -= dy * 0.004;
+
+    pitch = Math.max(-1.2, Math.min(1.2, pitch));
+
+    lastX = e.touches[0].clientX;
+    lastY = e.touches[0].clientY;
+});
+
+// =======================================================
+// MOVEMENT — JOYSTICK
+// =======================================================
+const joy = document.getElementById("joystick");
+const stick = document.getElementById("stick");
+
+let joyX = 0, joyY = 0;
+
+joy.addEventListener("touchstart", e => {
+    const t = e.touches[0];
+    moveStick(t);
+});
+joy.addEventListener("touchmove", e => {
+    const t = e.touches[0];
+    moveStick(t);
+});
+joy.addEventListener("touchend", () => {
+    stick.style.left = "30px";
+    stick.style.top = "30px";
+    joyX = joyY = 0;
+});
+
+function moveStick(t){
+    const rect = joy.getBoundingClientRect();
+    let x = t.clientX - rect.left - 60;
+    let y = t.clientY - rect.top - 60;
+
+    x = Math.max(-60, Math.min(60, x));
+    y = Math.max(-60, Math.min(60, y));
+
+    stick.style.left = (x+60 - 30) + "px";
+    stick.style.top  = (y+60 - 30) + "px";
+
+    joyX = x / 60;
+    joyY = y / 60;
+}
+
+// =======================================================
+// BLOCK PLACE / BREAK
+// =======================================================
+document.getElementById("touchPlace").addEventListener("touchstart", () => {
+    const h = hitBlock();
+    if (h) {
+        addBlock(h.x, h.y+1, h.z, 0x55ff55);
+    }
+});
+document.getElementById("touchBreak").addEventListener("touchstart", () => {
+    const h = hitBlock();
+    if (h) {
+        removeBlock(h.x, h.y, h.z);
+    }
+});
+
+// =======================================================
+// UPDATE LOOP
+// =======================================================
+function animate() {
+    requestAnimationFrame(animate);
+
+    // Apply look rotation
+    camera.rotation.order = "YXZ";
+    camera.rotation.y = yaw;
+    camera.rotation.x = pitch;
+
+    // Movement
+    direction.set(joyX, 0, joyY);
+    direction.applyAxisAngle(new THREE.Vector3(0,1,0), yaw);
+
+    camera.position.x += direction.x * 0.12;
+    camera.position.z += direction.z * 0.12;
+
+    camera.position.y = cameraHeight;
+
+    renderer.render(scene, camera);
+}
+animate();
+
+</script>
+
+</body>
+</html>
